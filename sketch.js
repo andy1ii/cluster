@@ -1,9 +1,6 @@
 /**
  * sketch.js - Responsive Editorial Sequential Burst
- * Update 54: RAPID-FIRE SEQUENCE
- * - Stagger restored to 1 frame (Machine gun effect).
- * - Short Duration (Snappy arrival).
- * - "One by One" but barely.
+ * GITHUB COMPATIBLE VERSION
  */
 
 const FONT_FILES = {
@@ -37,9 +34,9 @@ const LINE_BREAK_PAUSE = 5;
 const PRE_BURST_PAUSE = 5;        
 
 // 1. BURST TIMING (RAPID FIRE)
-const STAGGER_FRAMES = 1;         // 1 Frame gap. They come in one-by-one, but instantly.
-const MOVE_DURATION = 10;          // Very fast snap.
-const EASE_POWER = 4;             // Quartic Ease. Sharp entry.
+const STAGGER_FRAMES = 1;         
+const MOVE_DURATION = 10;         
+const EASE_POWER = 4;             
 
 // 2. DRIFT PHYSICS
 const MAX_DRIFT_DIST = 400;       
@@ -51,7 +48,7 @@ const EXPANSION_BUFFER = 90;
 const IMPLODE_DURATION = 8;        
 
 // 4. PERSPECTIVE LOGIC
-const START_Z_DEPTH = -200;       // Close range pop.
+const START_Z_DEPTH = -200;       
 
 // 5. SAFETY MARGIN
 const FIT_MARGIN_W = 0.96; 
@@ -59,22 +56,27 @@ const FIT_MARGIN_W = 0.96;
 // --- BATCH UPLOAD STATE ---
 let lastUploadTime = 0;
 let layoutDebounceTimer = null;
+let resizeTimer = null; // New timer for smoother resizing
 
 function preload() {
+  // We use try/catch logic internally by p5, but ensure paths are correct
   fontHeadline = loadFont(FONT_FILES.HEADLINE);
   fontSubheadMedium = loadFont(FONT_FILES.SUBHEAD_MEDIUM);
 }
 
 function setup() {
-  createCanvas(windowWidth, windowHeight, WEBGL);
+  // Create canvas to fill window initially
+  let c = createCanvas(windowWidth, windowHeight, WEBGL);
   pixelDensity(1);
   noStroke();
   
-  let cnv = document.querySelector('canvas');
-  cnv.style.display = 'block';
-  cnv.style.margin = '0 auto';
-  cnv.style.boxShadow = '0 0 20px rgba(0,0,0,0.1)'; 
-
+  // FIX: Force CSS on the canvas element strictly
+  c.style('display', 'block');
+  c.style('position', 'absolute');
+  c.style('top', '0');
+  c.style('left', '0');
+  c.style('z-index', '0'); // Behind UI
+  
   textBuffer = createGraphics(windowWidth, windowHeight);
   
   if (typeof CCapture === 'undefined') {
@@ -108,6 +110,7 @@ function setup() {
   shuffleBtn = createButton('Shuffle');
   shuffleBtn.mousePressed(handleShuffle);
 
+  // Initial Layout
   applyLayout();
   repositionUI();
 }
@@ -124,12 +127,14 @@ function applyLayout() {
     if (choice === 'print') targetRatio = 2400 / 3000;
     if (choice === 'window') targetRatio = windowWidth / windowHeight;
 
+    // FIX: Subtract a small buffer to ensure UI doesn't overlap excessively on small screens
     let availableW = windowWidth;
-    let availableH = windowHeight - 120; 
+    let availableH = windowHeight; 
 
     let newW = availableW;
     let newH = newW / targetRatio;
 
+    // Fit within window if height overflows
     if (newH > availableH) {
         newH = availableH;
         newW = newH * targetRatio;
@@ -200,9 +205,6 @@ function handleFileUpload(file) {
   }
 }
 
-// ==========================================
-//  STRICT SHRINK-TO-FIT LAYOUT ENGINE
-// ==========================================
 function refreshBurstNodes(isPlaceholderBatch = false) {
   nodes = []; 
   if (imgs.length === 0) return;
@@ -211,7 +213,9 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
   let safeW = width * FIT_MARGIN_W;
   let boundaryX = safeW / 2;
   let boundaryY = height / 2; 
-  let deadLimit = (height * 0.15 / 2) + 20; // Text protection area
+  
+  // FIX: Increased dead zone calculation robustness
+  let deadLimit = (height * 0.15 / 2) + 30; 
   
   let availableVerticalStrip = boundaryY - deadLimit;
   let baseReferenceSize;
@@ -224,13 +228,9 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
   let maxPhysicalH = (boundaryY - deadLimit) - 10; 
   let padding = 10; 
 
-  // 2. PRE-GENERATE CANDIDATES
-  // We calculate desired sizes first, then sort by Area.
-  // This ensures placement happens in the exact order of Z-Depth.
   let candidates = [];
   
   let indices = imgs.map((_, i) => i);
-  // Shuffle indices for variety
   for (let i = indices.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [indices[i], indices[j]] = [indices[j], indices[i]];
@@ -239,21 +239,18 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
   for (let i of indices) {
       let img = imgs[i];
       let ratio = img.width / img.height;
-      let isHero = (candidates.length < 2); // First 2 in random order are treated as "Hero" candidates initially
+      let isHero = (candidates.length < 2); 
 
-      // Base Size
       let baseSize = isHero ? 
           baseReferenceSize * random(2.0, 3.0) : 
           baseReferenceSize * random(0.5, 1.2);
       
-      // Jitter
       baseSize *= random(0.85, 1.15);
 
       let w, h;
       if (ratio >= 1) { w = baseSize; h = w / ratio; }
       else { h = baseSize; w = h * ratio; }
 
-      // Clamp initial
       if (h > maxPhysicalH) { h = maxPhysicalH; w = h * ratio; }
       if (w > safeW - 20) { w = safeW - 20; h = w / ratio; }
 
@@ -265,47 +262,36 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
       });
   }
 
-  // 3. SORT BY AREA (DESCENDING)
-  // This is CRITICAL. The largest items are placed first. 
-  // In the final render, they are at the back (lowest Z).
-  // Smallest items are at the front.
-  // Neighboring items in this array will be neighbors in Z-Space.
   candidates.sort((a, b) => b.area - a.area);
 
-  // 4. PLACEMENT LOOP
+  let placedNodes = [];
   let topCount = 0;
   let bottomCount = 0;
-  let placedNodes = [];
 
   for (let cand of candidates) {
       let placed = false;
       let currentScale = 1.0;
       
-      // Shrink Loop: If we can't fit it, make it smaller and try again.
-      // We go down to 20% size if necessary.
       while (!placed && currentScale > 0.2) {
           
           let w = cand.w * currentScale;
           let h = cand.h * currentScale;
 
-          // Attempt N times at this scale
           let maxAttempts = 500; 
           for (let attempt = 0; attempt < maxAttempts; attempt++) {
               
-              // Random X
               let safeRx = Math.max(0, boundaryX - (w/2) - padding);
               let rx = random(-safeRx, safeRx);
 
-              // Random Y (Top or Bottom Strip)
-              let validYMax_Top = -deadLimit - (h/2) - padding;       
-              let validYMin_Top = -boundaryY + (h/2);                 
-              let validYMin_Bottom = deadLimit + (h/2) + padding;     
-              let validYMax_Bottom = boundaryY - (h/2);               
+              let validYMax_Top = -deadLimit - (h/2) - padding;        
+              let validYMin_Top = -boundaryY + (h/2);                  
+              let validYMin_Bottom = deadLimit + (h/2) + padding;      
+              let validYMax_Bottom = boundaryY - (h/2);                
 
               let validTop = (validYMax_Top > validYMin_Top);
               let validBottom = (validYMax_Bottom > validYMin_Bottom);
 
-              if (!validTop && !validBottom) break; // Physical limits reached
+              if (!validTop && !validBottom) break; 
 
               let tryTop;
               if (topCount < bottomCount) tryTop = true;
@@ -317,14 +303,13 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
 
               let ry;
               if (tryTop) {
-                  let t = random(); t = t * t * t; // Bias towards center
+                  let t = random(); t = t * t * t; 
                   ry = lerp(validYMin_Top, validYMax_Top, t);
               } else {
                   let t = random(); t = t * t * t; 
                   ry = lerp(validYMax_Bottom, validYMin_Bottom, t);
               }
 
-              // --- VALIDATION ENGINE ---
               let isInvalid = false;
               let myL = rx - w/2; 
               let myR = rx + w/2;
@@ -337,34 +322,22 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
                   let otherT = other.y - other.h/2;
                   let otherB = other.y + other.h/2;
 
-                  // RULE A: NO EXACT AXIS ALIGNMENT (15px threshold)
-                  // If centers are too close, it looks like a glitch.
                   if (Math.abs(other.x - rx) < 15) { isInvalid = true; break; }
                   if (Math.abs(other.y - ry) < 15) { isInvalid = true; break; }
 
-                  // RULE B: OVERLAP CALCULATION
                   let overlapW = Math.min(myR, otherR) - Math.max(myL, otherL);
                   let overlapH = Math.min(myB, otherB) - Math.max(myT, otherT);
 
                   if (overlapW > 0 && overlapH > 0) {
-                      // We have overlap. Is it allowed?
-                      
-                      // Calculate Size Similarity
                       let area1 = w * h;
                       let area2 = other.w * other.h;
                       let sizeRatio = Math.min(area1, area2) / Math.max(area1, area2);
-                      
-                      let isSimilarSize = (sizeRatio > 0.4); // >40% similarity = "Similar"
+                      let isSimilarSize = (sizeRatio > 0.4); 
 
                       if (isSimilarSize) {
-                          // SIMILAR SIZES: FORBIDDEN OVERLAP
-                          // We enforce a visual GAP of 10px.
-                          // Since overlapW/H is positive, they are touching. REJECT.
                           isInvalid = true; 
                           break;
                       } else {
-                          // DIFFERENT SIZES: ALLOWED OVERLAP
-                          // But cap it at 60% of the smaller image
                           let overlapArea = overlapW * overlapH;
                           let minArea = Math.min(area1, area2);
                           if (overlapArea / minArea > 0.60) {
@@ -376,7 +349,6 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
               }
 
               if (!isInvalid) {
-                  // SUCCESS
                   placedNodes.push({
                       img: cand.img,
                       w: w, h: h,
@@ -387,25 +359,18 @@ function refreshBurstNodes(isPlaceholderBatch = false) {
                   });
                   if (ry < 0) topCount++; else bottomCount++;
                   placed = true;
-                  break; // Exit attempt loop
+                  break; 
               }
           }
 
           if (!placed) {
-              currentScale -= 0.05; // Shrink by 5% and try again
+              currentScale -= 0.05; 
           }
       }
-
-      // If absolutely unplaceable (rare with shrinking), we skip it to preserve layout integrity
-      // rather than forcing a glitchy overlap.
   }
 
-  // 5. UPDATE GLOBAL NODES
   nodes = placedNodes;
 
-  // 6. ASSIGN Z-DEPTH
-  // Since we sorted candidates by area at the start, 
-  // nodes[0] is the biggest (back), nodes[last] is smallest (front).
   let zSpacing = 5;
   let totalDepth = nodes.length * zSpacing;
   let startZ = -(totalDepth / 2);
@@ -500,7 +465,6 @@ function draw() {
   }
 }
 
-// --- UPDATED TEXT RENDERER ---
 function drawEditorialHeadline(pg, buf, w, h, s, startFrame, scaleFactor, alphaVal) {
   if (alphaVal === 0) return;
   buf.clear();
@@ -509,12 +473,10 @@ function drawEditorialHeadline(pg, buf, w, h, s, startFrame, scaleFactor, alphaV
   let isStatic = (startFrame < 0);
   if (!isStatic && framesPassed < INITIAL_BLANK_FRAMES) return;
 
-  // --- CONFIG ---
   let size1 = 48 * s; 
   let size2 = 44 * s; 
   let leading = ((size1 + size2) / 2) * 1.05; 
   
-  // Tracking 
   let track1 = -1.5 * s; 
   let track2 = -2.0 * s; 
 
@@ -536,12 +498,12 @@ function drawEditorialHeadline(pg, buf, w, h, s, startFrame, scaleFactor, alphaV
           buf.text(char, cursor, y);
           cursor += buf.textWidth(char) + tracking;
       }
-      return cursor; // Return new X position
+      return cursor; 
   };
 
-  // LINE 1
   buf.fill(0);
-  buf.textFont(fontHeadline);
+  // Ensure font is loaded before using
+  if (fontHeadline) buf.textFont(fontHeadline);
   buf.textSize(size1);
   buf.textAlign(LEFT, CENTER);
 
@@ -569,7 +531,6 @@ function drawEditorialHeadline(pg, buf, w, h, s, startFrame, scaleFactor, alphaV
       currentX1 += w + spaceW1; 
   }
 
-  // LINE 2
   let words2 = ["curated", "by", `@${inputLine2.value()}`];
   buf.textSize(size2);
   let startY2 = buf.height/2 + (leading/2);
@@ -579,8 +540,10 @@ function drawEditorialHeadline(pg, buf, w, h, s, startFrame, scaleFactor, alphaV
   
   for(let i = 0; i < words2.length; i++) {
       let isHeroFont = (i < 2); 
-      if (isHeroFont) buf.textFont(fontHeadline);
-      else buf.textFont(fontSubheadMedium);
+      if (fontHeadline && fontSubheadMedium) {
+          if (isHeroFont) buf.textFont(fontHeadline);
+          else buf.textFont(fontSubheadMedium);
+      }
       
       totalW2 += getTightWidth(words2[i], track2);
       
@@ -596,8 +559,10 @@ function drawEditorialHeadline(pg, buf, w, h, s, startFrame, scaleFactor, alphaV
       let wordTrigger = line2StartTime + (i * WORD_REVEAL_INTERVAL);
       let isHeroFont = (i < 2); 
       
-      if (isHeroFont) buf.textFont(fontHeadline);
-      else buf.textFont(fontSubheadMedium);
+      if (fontHeadline && fontSubheadMedium) {
+        if (isHeroFont) buf.textFont(fontHeadline);
+        else buf.textFont(fontSubheadMedium);
+      }
 
       let w = getTightWidth(words2[i], track2);
       let space = buf.textWidth(" ");
@@ -664,7 +629,7 @@ function startVideoExport() {
     cnv.style.width = '100%'; 
     cnv.style.height = '100%';
     cnv.style.maxWidth = '100vw'; 
-    cnv.style.maxHeight = 'calc(100vh - 120px)'; 
+    cnv.style.maxHeight = '100vh'; 
     cnv.style.objectFit = 'contain';
 
     resetCamera(); 
@@ -719,18 +684,27 @@ function handleVideoToggle() {
     else startVideoExport(); 
 }
 
+// FIX: Debounced Resize to prevent layout thrashing
 function windowResized() {
-  if (!isRecording) {
-      applyLayout();
-      refreshBurstNodes(false); 
-      repositionUI();
-  }
+  if (isRecording) return;
+  
+  if (resizeTimer) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    applyLayout();
+    refreshBurstNodes(false); 
+    repositionUI();
+  }, 200);
 }
 
 function repositionUI() {
   const margin = 20;
-  let uiY = windowHeight - 100;
-  let uiY2 = windowHeight - 60;
+  // Ensure UI stays on screen even if height is small
+  let uiY = height - 100;
+  let uiY2 = height - 60;
+  
+  // Safety check
+  if (uiY < 100) { uiY = 20; uiY2 = 60; }
+
   const colWidth = 180;
   
   styleUI(inputLine1, margin, uiY, colWidth);
@@ -748,9 +722,15 @@ function handleCameraDrag() {
     camRotY += (mouseX - pmouseX) * 0.005; 
     camRotX += (mouseY - pmouseY) * 0.005;
 }
-function mousePressed() { if (mouseY < windowHeight - 120) isDragging = true; }
+function mousePressed() { if (mouseY < height - 120) isDragging = true; }
 function mouseReleased() { isDragging = false; }
-function styleUI(elt, x, y, w) { elt.position(x, y); elt.style('width', w + 'px'); }
+// Ensure absolute positioning for UI elements
+function styleUI(elt, x, y, w) { 
+    elt.position(x, y); 
+    elt.style('width', w + 'px'); 
+    elt.style('position', 'absolute');
+    elt.style('z-index', '10'); // Always on top
+}
 
 function loadScript(url, callback){
     var script = document.createElement("script");
